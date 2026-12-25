@@ -1,33 +1,29 @@
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, field_validator
+
 import pandas as pd
 import numpy as np
 import joblib
 
+from fraud_prediction import predict_fraud
+
 
 # --------------------------------------------------
-# Load production bundle
+# Load tuned Random Forest bundle
 # --------------------------------------------------
-MODEL_PATH = "models/final_fraud_xgboost_model.json"
-SCALER_PATH = "models/final_fraud_scaler.pkl"
-THRESHOLD_PATH = "models/final_fraud_threshold.pkl"
 
-from xgboost import XGBClassifier
+BASE_DIR = Path(__file__).resolve().parent
 
-model = XGBClassifier()
-model.load_model("models/final_fraud_xgboost_model.json")
+MODEL_PATH = BASE_DIR / "models" / "fraud_detection_model.joblib"
 
-scaler = joblib.load(SCALER_PATH)
-threshold = joblib.load(THRESHOLD_PATH)
+artifacts = joblib.load(MODEL_PATH)
 
-feature_names = [
-    "Time",
-    "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10",
-    "V11", "V12", "V13", "V14", "V15", "V16", "V17", "V18", "V19",
-    "V20", "V21", "V22", "V23", "V24", "V25", "V26", "V27", "V28",
-    "Amount"
-]
+model = artifacts["model"]
+threshold = float(artifacts["f1_threshold"])
+feature_names = artifacts["feature_columns"]
+
 
 # --------------------------------------------------
 # Create FastAPI application
@@ -35,8 +31,8 @@ feature_names = [
 
 app = FastAPI(
     title="Credit Card Fraud Detection API",
-    description="Fraud prediction API using XGBoost",
-    version="1.0.0"
+    description="Fraud prediction API using Tuned Random Forest",
+    version="2.0.0"
 )
 
 
@@ -45,6 +41,9 @@ app = FastAPI(
 # --------------------------------------------------
 
 class Transaction(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
     Time: float
 
     V1: float
@@ -78,6 +77,13 @@ class Transaction(BaseModel):
 
     Amount: float
 
+    @field_validator("Time", "Amount")
+    @classmethod
+    def validate_nonnegative(cls, value):
+        if not np.isfinite(value) or value < 0:
+            raise ValueError("Time and Amount must be finite and nonnegative.")
+        return value
+
 
 # --------------------------------------------------
 # Health check
@@ -85,10 +91,11 @@ class Transaction(BaseModel):
 
 @app.get("/health")
 def health():
+
     return {
         "status": "healthy",
-        "model": "CreditCardFraudXGBoost",
-        "version": "1"
+        "model": "RF_Shallow",
+        "version": "2.0.0"
     }
 
 
@@ -109,28 +116,24 @@ def predict(transaction: Transaction):
             columns=feature_names
         )
 
-        # Same preprocessing used during training
-        X["Amount"] = np.log1p(X["Amount"])
+        # Apply saved preprocessing and model
+        result = predict_fraud(
+            X,
+            artifacts,
+            strategy="f1"
+        )
 
-        # Same scaler used during training
-        X_scaled = scaler.transform(X)
-
-        # Fraud probability
         fraud_probability = float(
-            model.predict_proba(X_scaled)[0, 1]
+            result["Fraud_Score"].iloc[0]
         )
 
-        # Apply frozen threshold
         prediction = int(
-            fraud_probability >= threshold
+            result["Prediction"].iloc[0]
         )
 
-        label = (
-            "Fraud"
-            if prediction == 1
-            else "Legitimate"
-        )
+        label = result["Risk_Label"].iloc[0]
 
+        # Preserve existing API response format
         return {
             "fraud_probability": fraud_probability,
             "threshold": threshold,
@@ -138,9 +141,16 @@ def predict(transaction: Transaction):
             "prediction_label": label
         }
 
-    except Exception as e:
+    except (ValueError, TypeError) as error:
+
+        raise HTTPException(
+            status_code=422,
+            detail=str(error)
+        )
+
+    except Exception:
 
         raise HTTPException(
             status_code=500,
-            detail=str(e)
+            detail="Prediction failed."
         )

@@ -1,13 +1,19 @@
 services:
   api:
-    image: kashish1303/fraud-detection-api:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: fraud-detection-api:rf-v2
     container_name: fraud-api
     ports:
       - "8000:8000"
     restart: unless-stopped
 
   ui:
-    image: kashish1303/fraud-detection-ui:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    image: fraud-detection-ui:rf-v2
     container_name: fraud-ui
     ports:
       - "8501:8501"

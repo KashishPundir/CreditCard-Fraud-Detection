@@ -1,5 +1,6 @@
 import streamlit as st
 import requests
+import os
 
 # --------------------------------------------------
 # Page Configuration
@@ -70,13 +71,18 @@ st.markdown(
 st.title("💳 Credit Card Fraud Detection")
 st.markdown(
     '<div class="subtitle">'
-    'Real-time transaction analysis using an XGBoost fraud detection model'
+    'Transaction fraud risk Detection'
     '</div>',
     unsafe_allow_html=True
 )
 
-API_URL = "https://fraud-detection-j5nt.onrender.com/predict"
-HEALTH_URL = "https://fraud-detection-j5nt.onrender.com/health"
+API_BASE_URL = os.getenv(
+    "API_BASE_URL",
+    "http://localhost:8001"
+).rstrip("/")
+
+API_URL = f"{API_BASE_URL}/predict"
+HEALTH_URL = f"{API_BASE_URL}/health"
 
 # --------------------------------------------------
 # API Status
@@ -96,8 +102,7 @@ try:
 
 except requests.exceptions.RequestException:
     st.error(
-        "🔴 API Offline — Start FastAPI on "
-        "http://127.0.0.1:8000"
+        f"🔴 API Offline. Check whether FastAPI is running at {API_BASE_URL}"
     )
     
 # --------------------------------------------------
@@ -201,17 +206,24 @@ with demo_col2:
 top_left, top_mid, top_right = st.columns([1, 1, 1])
 
 with top_left:
+
+    if "Time" not in st.session_state:
+        st.session_state["Time"] = 406.0
+
     time = st.number_input(
         "Transaction Time",
-        value=st.session_state.get("Time", 406.0),
+        min_value=0.0,
         key="Time"
     )
 
 with top_mid:
+
+    if "Amount" not in st.session_state:
+        st.session_state["Amount"] = 0.0
+
     amount = st.number_input(
         "Transaction Amount",
         min_value=0.0,
-        value=st.session_state.get("Amount", 0.0),
         format="%.2f",
         key="Amount"
     )
@@ -219,7 +231,7 @@ with top_mid:
 with top_right:
     st.metric(
         "Model",
-        "XGBoost"
+        "Tuned Random Forest"
     )
 
 # --------------------------------------------------
@@ -239,9 +251,11 @@ with st.expander("⚙️ Advanced Model Features (V1–V28)", expanded=False):
         with column:
             feature_key = f"v{i}"
 
+            if feature_key not in st.session_state:
+                st.session_state[feature_key] = 0.0
+
             features[f"V{i}"] = st.number_input(
                 f"V{i}",
-                value=st.session_state.get(feature_key, 0.0),
                 format="%.4f",
                 key=feature_key
             )
@@ -348,13 +362,10 @@ if predict_clicked:
 
     except requests.exceptions.RequestException as e:
 
-        st.error(
-            "❌ Could not connect to the Fraud Detection API."
-        )
+        st.error("❌ API request failed.")
 
         st.info(
-            "Make sure FastAPI is running on "
-            "http://127.0.0.1:8000"
+            f"Check the Fraud Detection API at {API_BASE_URL}"
         )
 
         st.code(str(e))
@@ -371,5 +382,5 @@ if predict_clicked:
 st.divider()
 
 st.caption(
-    "Credit Card Fraud Detection • XGBoost • FastAPI • Streamlit"
+    "Credit Card Fraud Detection | Tuned Random Forest | FastAPI | Streamlit"
 )
